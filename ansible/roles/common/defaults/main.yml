@@ -17,3 +17,13 @@ common_ansible_tools:
   - ansible-inventory
   - ansible-playbook
   - ansible-vault
+
+# Checked, not installed, on macOS. Tools for later milestones (hey, trivy) are left
+# out so a first bootstrap is not blocked by tooling it does not use yet.
+common_darwin_commands:
+  - docker
+  - minikube
+  - kubectl
+  - helm
+  - jq
+  - curl

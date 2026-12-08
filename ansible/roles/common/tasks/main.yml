@@ -1,39 +1,74 @@
 ---
-- name: Install host packages
-  become: true
-  ansible.builtin.apt:
-    name: "{{ common_packages }}"
-    state: present
-    update_cache: true
-    cache_valid_time: 3600
+# Two host paths. Debian (Ubuntu on WSL) is prepared from scratch and needs sudo.
+# macOS only gets checked: its tools come from Homebrew by hand (docs/HANDOFF.md
+# section 2), and Jenkins runs as the logged-in user, so there is no jenkins user
+# or docker group to manage and nothing here needs sudo.
 
-- name: Create the shared Ansible environment
-  become: true
-  ansible.builtin.pip:
-    name: "{{ common_ansible_packages }}"
-    virtualenv: "{{ common_ansible_venv }}"
-    virtualenv_command: python3 -m venv
+- name: Prepare a Debian host
+  when: ansible_facts.os_family == 'Debian'
+  block:
+    - name: Install host packages
+      become: true
+      ansible.builtin.apt:
+        name: "{{ common_packages }}"
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
 
-- name: Put Ansible tools on the system PATH
-  become: true
-  ansible.builtin.file:
-    src: "{{ common_ansible_venv }}/bin/{{ item }}"
-    dest: "/usr/local/bin/{{ item }}"
-    state: link
-  loop: "{{ common_ansible_tools }}"
-  ignore_errors: "{{ ansible_check_mode }}"
+    - name: Create the shared Ansible environment
+      become: true
+      ansible.builtin.pip:
+        name: "{{ common_ansible_packages }}"
+        virtualenv: "{{ common_ansible_venv }}"
+        virtualenv_command: python3 -m venv
 
-- name: Check whether Jenkins is installed
-  ansible.builtin.getent:
-    database: passwd
-    key: "{{ jenkins_user }}"
-    fail_key: false
+    - name: Put Ansible tools on the system PATH
+      become: true
+      ansible.builtin.file:
+        src: "{{ common_ansible_venv }}/bin/{{ item }}"
+        dest: "/usr/local/bin/{{ item }}"
+        state: link
+      loop: "{{ common_ansible_tools }}"
+      ignore_errors: "{{ ansible_check_mode }}"
 
-- name: Allow Jenkins to use Docker
-  become: true
-  ansible.builtin.user:
-    name: "{{ jenkins_user }}"
-    groups: docker
-    append: true
-  when: ansible_facts.getent_passwd[jenkins_user] | default(none) is not none
-  notify: Restart Jenkins
+    - name: Check whether Jenkins is installed
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ jenkins_user }}"
+        fail_key: false
+
+    - name: Allow Jenkins to use Docker
+      become: true
+      ansible.builtin.user:
+        name: "{{ jenkins_user }}"
+        groups: docker
+        append: true
+      when: ansible_facts.getent_passwd[jenkins_user] | default(none) is not none
+      notify: Restart Jenkins
+
+- name: Verify a macOS host
+  when: ansible_facts.os_family == 'Darwin'
+  block:
+    - name: Look for the required host commands
+      ansible.builtin.command:
+        argv: [/usr/bin/which, "{{ item }}"]
+      loop: "{{ common_darwin_commands }}"
+      register: common_darwin_lookup
+      changed_when: false
+      failed_when: false
+
+    - name: Report any missing host command
+      ansible.builtin.assert:
+        that: common_darwin_lookup.results | rejectattr('rc', 'eq', 0) | list | length == 0
+        fail_msg: >-
+          Not on PATH: {{ common_darwin_lookup.results | rejectattr('rc', 'eq', 0)
+          | map(attribute='item') | join(', ') }}.
+          Install the prerequisites first (docs/HANDOFF.md section 2).
+        quiet: true
+
+    # Catches an Ansible installed against an interpreter that lacks these, which
+    # makes every kubernetes.core task fail later with a confusing import error.
+    - name: Check the Python libraries the Kubernetes modules need
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -c, "import kubernetes, jsonpatch"]
+      changed_when: false
