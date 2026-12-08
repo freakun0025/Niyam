@@ -1,9 +1,9 @@
 // Niyam release pipeline.
 // Every sh step uses single quotes so the shell, not Groovy, expands secrets.
-// Every sh step starts with a shebang because the Windows controller's global
-// shell setting points to a Windows path that does not exist on the Ubuntu agent.
+// Every sh step starts with a shebang because the Jenkins controller's global
+// shell setting may point to a path that does not exist on the build agent.
 pipeline {
-  agent { label 'niyam-wsl' } // Ubuntu agent with Docker, Ansible and cluster access.
+  agent { label 'niyam' } // Any node with Docker, Ansible and cluster access (WSL or macOS).
 
   triggers {
     githubPush()
@@ -17,7 +17,10 @@ pipeline {
   }
 
   environment {
-    DOCKERHUB_NS = 'freakun'
+    // Each machine builds for its own CPU architecture, so two machines must never
+    // share image tags. Set NIYAM_DOCKERHUB_NS in Jenkins global properties to push
+    // to your own namespace; it falls back to the original one.
+    DOCKERHUB_NS = "${env.NIYAM_DOCKERHUB_NS ?: 'freakun'}"
     INVENTORY = 'ansible/inventory/hosts.ini'
     ANSIBLE_CONFIG = "${WORKSPACE}/ansible/ansible.cfg"
     // Do not declare DEPLOYED here: environment values cannot be reassigned from script{}.
