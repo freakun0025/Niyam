@@ -1,4 +1,6 @@
 ---
+# Debian only: notified by the Jenkins docker-group task, which never runs on macOS,
+# where Jenkins is a launchd user agent rather than a system service.
 - name: Restart Jenkins
   become: true
   ansible.builtin.systemd_service:

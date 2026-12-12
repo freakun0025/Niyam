@@ -17,10 +17,10 @@ pipeline {
   }
 
   environment {
-    // Each machine builds for its own CPU architecture, so two machines must never
-    // share image tags. Set NIYAM_DOCKERHUB_NS in Jenkins global properties to push
-    // to your own namespace; it falls back to the original one.
-    DOCKERHUB_NS = "${env.NIYAM_DOCKERHUB_NS ?: 'freakun'}"
+    // Required, with no default: each machine builds for its own CPU architecture,
+    // so two machines must never share image tags. Every Jenkins sets
+    // NIYAM_DOCKERHUB_NS in its own global properties.
+    DOCKERHUB_NS = "${env.NIYAM_DOCKERHUB_NS ?: ''}"
     INVENTORY = 'ansible/inventory/hosts.ini'
     ANSIBLE_CONFIG = "${WORKSPACE}/ansible/ansible.cfg"
     // Do not declare DEPLOYED here: environment values cannot be reassigned from script{}.
@@ -30,6 +30,11 @@ pipeline {
     stage('Init') {
       steps {
         script {
+          if (!env.DOCKERHUB_NS) {
+            error 'Set NIYAM_DOCKERHUB_NS in Jenkins global properties ' +
+              '(Manage Jenkins -> System -> Environment variables). It has no default ' +
+              'because images are architecture-specific and must not share tags.'
+          }
           env.IMAGE_TAG = sh(
             returnStdout: true,
             script: '#!/bin/bash\ngit rev-parse --short=7 HEAD'

@@ -63,14 +63,19 @@
       - "--timeout={{ minikube_ingress_wait_timeout }}"
   changed_when: false
 
+# Debian only. macOS has no getent binary for this module to call, and its Jenkins
+# runs as the logged-in user, so it already reads ~/.kube/config and needs no copy.
 - name: Check whether Jenkins is installed
   ansible.builtin.getent:
     database: passwd
     key: "{{ jenkins_user }}"
     fail_key: false
+  when: ansible_facts.os_family == 'Debian'
 
 - name: Refresh the Jenkins kubeconfig
-  when: ansible_facts.getent_passwd[jenkins_user] | default(none) is not none
+  when:
+    - ansible_facts.os_family == 'Debian'
+    - ansible_facts.getent_passwd[jenkins_user] | default(none) is not none
   block:
     - name: Export the cluster kubeconfig
       ansible.builtin.command:
