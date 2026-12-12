@@ -1,4 +1,4 @@
-# Run these targets inside Ubuntu (WSL) from the repository root.
+# Run these targets from the repository root, on macOS or inside Ubuntu (WSL).
 SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
 .DEFAULT_GOAL := help
@@ -13,8 +13,10 @@ PLAYBOOK := ansible-playbook -i ansible/inventory/hosts.ini
 NGROK_ARCHIVE := https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz
 VAULT_PASS_FILE ?= $(HOME)/.niyam-vault-pass
 VAULT_FLAGS ?= $(if $(wildcard $(VAULT_PASS_FILE)),--vault-password-file "$(VAULT_PASS_FILE)",--ask-vault-pass)
+# Only the Debian tasks use become, so macOS must not be asked for a sudo password.
+BECOME_FLAGS ?= $(if $(filter Darwin,$(shell uname -s)),,--ask-become-pass)
 
-.PHONY: help dev dev-ingest down test test-local lint eval eval-live bootstrap cluster-up deploy check-tag agent-install relay-install
+.PHONY: help dev dev-ingest down test test-local lint eval eval-live bootstrap platform cluster-up deploy check-tag agent-install relay-install
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -52,10 +54,16 @@ check-tag:
 	@[[ "$(TAG)" =~ ^[0-9a-f]{7,40}$$ ]] || { echo "TAG must be a git SHA, for example: make $(firstword $(MAKECMDGOALS)) TAG=$$(git rev-parse --short=7 HEAD)" >&2; exit 2; }
 
 bootstrap: check-tag ## Set up the whole platform: make bootstrap TAG=<sha>
-	$(PLAYBOOK) ansible/playbooks/site.yml -e image_tag=$(TAG) --ask-become-pass $(VAULT_FLAGS)
+	$(PLAYBOOK) ansible/playbooks/site.yml -e image_tag=$(TAG) $(BECOME_FLAGS) $(VAULT_FLAGS)
+
+# Everything the pipeline depends on, without releasing an image. Use this when the
+# Jenkins job is the thing that deploys: it needs no TAG, because the app and ingest
+# roles are left to deploy.yml.
+platform: ## Prepare the cluster and services, leaving the app to Jenkins
+	$(PLAYBOOK) ansible/playbooks/site.yml --tags common,cluster,ollama,qdrant $(BECOME_FLAGS) $(VAULT_FLAGS)
 
 cluster-up: ## Start the cluster and refresh the Jenkins kubeconfig
-	$(PLAYBOOK) ansible/playbooks/site.yml --tags cluster --ask-become-pass $(VAULT_FLAGS)
+	$(PLAYBOOK) ansible/playbooks/site.yml --tags cluster $(BECOME_FLAGS) $(VAULT_FLAGS)
 
 deploy: check-tag ## Release one image tag: make deploy TAG=<sha>
 	$(PLAYBOOK) ansible/playbooks/deploy.yml -e image_tag=$(TAG) $(VAULT_FLAGS)
