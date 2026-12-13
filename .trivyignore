@@ -1,0 +1,19 @@
+# Fixable CRITICAL findings that the Scan stage must not block on, each with the
+# reason it does not apply. Review this list whenever dependencies move.
+
+# Pillow 11.3.0 is a transitive dependency of fastembed 0.7.1, which pins
+# pillow >=10.3.0,<12.0.0, so the fixed 13.0.0 cannot be installed without changing
+# the embedding library. Every CVE below is in an image codec path:
+#   - CVE-2026-112393  heap overflow in _tiffWriteProc (TIFF writing)
+#   - CVE-2026-112398  heap overflow in the FlashPix JPEG decoder
+#   - CVE-2026-112403  heap overflow in ImagingJpegDecode
+#   - CVE-2026-112900  argument injection in the Ghostscript call (EPS/PDF)
+#   - CVE-2026-96639   stale native buffer reuse in multi-frame loaders
+# Niyam only ever embeds text: it never opens an image, a PDF through Pillow, or any
+# multi-frame file, so none of these code paths is reachable. PDFs are parsed by
+# pypdf, not Pillow.
+CVE-2026-112393
+CVE-2026-112398
+CVE-2026-112403
+CVE-2026-112900
+CVE-2026-96639

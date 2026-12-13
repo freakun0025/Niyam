@@ -2,6 +2,11 @@
 FROM python:3.12.11-slim-bookworm AS deps
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 WORKDIR /srv
+# Patch the base image's OS packages. The scan gate blocks fixable CRITICAL CVEs,
+# and the python slim tag lags Debian security updates by weeks.
+RUN apt-get update \
+    && apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/*
 COPY services/api/requirements.txt .
 RUN pip install -r requirements.txt
 

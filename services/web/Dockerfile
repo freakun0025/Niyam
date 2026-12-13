@@ -3,6 +3,9 @@ FROM nginxinc/nginx-unprivileged:1.28.0-alpine
 ENV NGINX_ENTRYPOINT_QUIET_LOGS=1
 
 USER root
+# Patch the base image's OS packages. The scan gate blocks fixable CRITICAL CVEs,
+# and the upstream nginx tag lags Alpine security updates.
+RUN apk --no-cache upgrade
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY public/ /usr/share/nginx/html/
 

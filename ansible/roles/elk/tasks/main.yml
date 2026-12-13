@@ -85,21 +85,29 @@
 
 # Saved objects live on the Elasticsearch volume, so they are lost with the cluster.
 # Re-importing the export on every run is what makes them reproducible (B21).
+# curl, not the uri module: its form-multipart encoding corrupts the export, and
+# Kibana rejects the upload with "Bad control character in string literal".
 - name: Import the Kibana dashboards
-  ansible.builtin.uri:
-    url: "http://{{ kibana_host }}/api/saved_objects/_import?overwrite=true"
-    method: POST
-    headers:
-      kbn-xsrf: "true"
-    body_format: form-multipart
-    body:
-      file:
-        filename: "{{ elk_dashboards_file }}"
-        mime_type: application/ndjson
-    status_code: [200]
-    timeout: 60
+  ansible.builtin.command:
+    argv:
+      - curl
+      - --silent
+      - --show-error
+      - --max-time
+      - "60"
+      - -X
+      - POST
+      - -H
+      - "kbn-xsrf: true"
+      - -F
+      - "file=@{{ elk_dashboards_file }}"
+      - "http://{{ kibana_host }}/api/saved_objects/_import?overwrite=true"
   register: elk_dashboard_import
+  # Importing the same export again is a no-op, so this never reports changed.
   changed_when: false
+  failed_when: >-
+    elk_dashboard_import.rc != 0
+    or '"success":true' not in elk_dashboard_import.stdout
   when: elk_dashboards.stat.exists and elk_dashboards.stat.size > 0
 
 - name: Report that there is nothing to import yet
