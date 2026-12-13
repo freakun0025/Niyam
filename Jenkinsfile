@@ -12,7 +12,7 @@ pipeline {
 
   options {
     disableConcurrentBuilds()
-    timeout(time: 45, unit: 'MINUTES')
+    timeout(time: 60, unit: 'MINUTES')
     buildDiscarder(logRotator(numToKeepStr: '20'))
   }
 
@@ -22,6 +22,8 @@ pipeline {
     // NIYAM_DOCKERHUB_NS in its own global properties.
     DOCKERHUB_NS = "${env.NIYAM_DOCKERHUB_NS ?: ''}"
     INVENTORY = 'ansible/inventory/hosts.ini'
+    // Resolved with curl --resolve, so no hosts-file entry is needed (B40).
+    LOGSTASH_HOST = 'logstash.niyam.local'
     ANSIBLE_CONFIG = "${WORKSPACE}/ansible/ansible.cfg"
     // Do not declare DEPLOYED here: environment values cannot be reassigned from script{}.
   }
@@ -65,8 +67,28 @@ pipeline {
       }
     }
 
-    // P5 (Teammate 2): add stage('Eval gate') here, using eval/run_eval.py.
-    // P5 (Teammate 2): add stage('Scan') here, using Trivy on both images.
+    // Stops a quality regression before anything reaches Docker Hub (PRD IR-1).
+    stage('Eval gate') {
+      steps {
+        sh '''#!/bin/bash
+          set -euo pipefail
+          bash scripts/ci_eval.sh
+        '''
+      }
+    }
+
+    stage('Scan') {
+      steps {
+        sh '''#!/bin/bash
+          set -euo pipefail
+          # Unfixed base-image CVEs cannot be acted on, so they must not block a
+          # release (WHAT_WILL_BREAK B25).
+          for image in "$DOCKERHUB_NS/niyam-api:$IMAGE_TAG" "$DOCKERHUB_NS/niyam-web:$IMAGE_TAG"; do
+            trivy image --quiet --exit-code 1 --severity CRITICAL --ignore-unfixed "$image"
+          done
+        '''
+      }
+    }
 
     stage('Push to Docker Hub') {
       steps {
@@ -90,7 +112,8 @@ pipeline {
 
     stage('Deploy (Ansible)') {
       steps {
-        // P5 (Teammate 2): set env.DEPLOYED = 'true' here inside script{} for rollback.
+        // Only settable from script{}: environment{} values cannot be reassigned (B29).
+        script { env.DEPLOYED = 'true' }
         withCredentials([string(credentialsId: 'ansible-vault-pass', variable: 'ANSIBLE_VAULT_PASS')]) {
           sh '''#!/bin/bash
             set -euo pipefail
@@ -108,13 +131,53 @@ pipeline {
           set -euo pipefail
           bash scripts/smoke.sh "$IMAGE_TAG"
         '''
-        // P5 (Teammate 2): add the live eval and mark_good.yml here.
+        sh '''#!/bin/bash
+          set -euo pipefail
+          mkdir -p eval/results
+          # The readable table goes to stderr; stdout is one eval.result event.
+          bash scripts/live_eval.sh | tee "eval/results/live-$IMAGE_TAG.json"
+        '''
+        sh '''#!/bin/bash
+          set -euo pipefail
+          # Filebeat only tails pod logs, and this ran on the host, so the event is
+          # posted straight into the Logstash HTTP input (PRD IR-3).
+          curl --silent --show-error --fail --max-time 15 \
+            --resolve "$LOGSTASH_HOST:80:127.0.0.1" \
+            --header 'content-type: application/json' \
+            --data-binary "@eval/results/live-$IMAGE_TAG.json" \
+            "http://$LOGSTASH_HOST/" >/dev/null
+        '''
+        withCredentials([string(credentialsId: 'ansible-vault-pass', variable: 'ANSIBLE_VAULT_PASS')]) {
+          sh '''#!/bin/bash
+            set -euo pipefail
+            ansible-playbook -i "$INVENTORY" ansible/playbooks/mark_good.yml \
+              -e "image_tag=$IMAGE_TAG" \
+              --vault-password-file ansible/scripts/vault-pass.sh
+          '''
+        }
       }
     }
   }
 
   post {
-    // P5 (Teammate 2): add failure { } here to run rollback.yml when env.DEPLOYED == 'true'.
+    failure {
+      script {
+        if (env.DEPLOYED == 'true') {
+          withCredentials([string(credentialsId: 'ansible-vault-pass', variable: 'ANSIBLE_VAULT_PASS')]) {
+            sh '''#!/bin/bash
+              set -euo pipefail
+              ansible-playbook -i "$INVENTORY" ansible/playbooks/rollback.yml \
+                --vault-password-file ansible/scripts/vault-pass.sh
+            '''
+          }
+        } else {
+          echo 'Nothing was deployed, so there is nothing to roll back.'
+        }
+      }
+    }
+    always {
+      archiveArtifacts artifacts: 'eval/results/*.json', allowEmptyArchive: true
+    }
     cleanup {
       sh '''#!/bin/bash
         docker image rm "niyam-api-test:${IMAGE_TAG:-none}" \
