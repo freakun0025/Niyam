@@ -24,6 +24,7 @@ pipeline {
     INVENTORY = 'ansible/inventory/hosts.ini'
     // Resolved with curl --resolve, so no hosts-file entry is needed (B40).
     LOGSTASH_HOST = 'logstash.niyam.local'
+    NOTIFY_EMAIL = 'garvgrez@gmail.com'
     ANSIBLE_CONFIG = "${WORKSPACE}/ansible/ansible.cfg"
     // Do not declare DEPLOYED here: environment values cannot be reassigned from script{}.
   }
@@ -174,6 +175,23 @@ pipeline {
           echo 'Nothing was deployed, so there is nothing to roll back.'
         }
       }
+      mail to: env.NOTIFY_EMAIL,
+        subject: "FAILED ${env.JOB_NAME} #${env.BUILD_NUMBER} (${env.IMAGE_TAG})",
+        body: """Build ${env.BUILD_NUMBER} of ${env.JOB_NAME} failed.
+
+Commit:   ${env.IMAGE_TAG}
+Rollback: ${env.DEPLOYED == 'true' ? 'ran, back on the last good tag' : 'not needed, nothing was deployed'}
+
+Console:  ${env.BUILD_URL}console
+"""
+    }
+    fixed {
+      mail to: env.NOTIFY_EMAIL,
+        subject: "Back to normal: ${env.JOB_NAME} #${env.BUILD_NUMBER} (${env.IMAGE_TAG})",
+        body: """${env.JOB_NAME} is green again on commit ${env.IMAGE_TAG}.
+
+Console: ${env.BUILD_URL}console
+"""
     }
     always {
       archiveArtifacts artifacts: 'eval/results/*.json', allowEmptyArchive: true

@@ -6,6 +6,9 @@ SHELL := /bin/bash
 # Ansible ignores a config in a world-writable directory such as /mnt/c unless it is named here.
 export ANSIBLE_CONFIG := $(CURDIR)/ansible/ansible.cfg
 
+# The project targets 3.12, and a bare python3 can resolve to an interpreter whose
+# ensurepip is broken, which fails venv creation inside Jenkins.
+PYTHON ?= $(shell command -v python3.12 2>/dev/null || command -v python3)
 VENV ?= $(HOME)/.local/share/niyam-api-dev
 VENV_STAMP := $(VENV)/.installed
 API_REQUIREMENTS := services/api/requirements.txt services/api/requirements-dev.txt
@@ -34,7 +37,7 @@ test: ## Run lint and unit tests inside Docker, as CI does
 	docker build -f services/api/Dockerfile --target test -t niyam-api-test:local .
 
 $(VENV_STAMP): $(API_REQUIREMENTS)
-	python3 -m venv "$(VENV)"
+	"$(PYTHON)" -m venv "$(VENV)"
 	"$(VENV)/bin/pip" install --quiet --disable-pip-version-check $(addprefix -r ,$(API_REQUIREMENTS))
 	touch "$@"
 
