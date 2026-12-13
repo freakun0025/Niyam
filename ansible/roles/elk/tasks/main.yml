@@ -1,0 +1,110 @@
+---
+- name: Deploy Elasticsearch
+  module_defaults:
+    kubernetes.core.k8s:
+      context: "{{ minikube_profile }}"
+      state: present
+      apply: true
+  block:
+    - name: Apply the namespace and Elasticsearch objects
+      kubernetes.core.k8s:
+        template: "{{ item }}"
+      loop: "{{ elk_templates }}"
+
+- name: Wait for Elasticsearch
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--context={{ minikube_profile }}"
+      - "--namespace={{ elk_ns }}"
+      - rollout
+      - status
+      - statefulset/elasticsearch
+      - "--timeout={{ elk_es_wait_timeout_seconds }}s"
+  changed_when: false
+
+# Elasticsearch is only reachable inside the cluster, so the template goes in through
+# the pod. A PUT of an identical template is a no-op server-side, which is why this
+# does not report changed on every run.
+- name: Apply the index template
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      kubectl --context={{ minikube_profile }} --namespace={{ elk_ns }}
+      exec -i statefulset/elasticsearch --
+      curl -sS -o /dev/null -w '%{http_code}'
+      -XPUT -H 'Content-Type: application/json'
+      'http://localhost:9200/_index_template/{{ elk_index_template_name }}'
+      --data-binary @- < '{{ elk_index_template_file }}'
+    executable: /bin/bash
+  register: elk_index_template_put
+  changed_when: false
+  failed_when: elk_index_template_put.stdout not in ['200', '201']
+
+- name: Deploy Logstash, Kibana and Filebeat
+  module_defaults:
+    kubernetes.core.k8s:
+      context: "{{ minikube_profile }}"
+      state: present
+      apply: true
+  block:
+    - name: Apply the pipeline objects
+      kubernetes.core.k8s:
+        template: "{{ item }}"
+      loop: "{{ elk_pipeline_templates }}"
+
+- name: Wait for Logstash
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--context={{ minikube_profile }}"
+      - "--namespace={{ elk_ns }}"
+      - rollout
+      - status
+      - deployment/logstash
+      - "--timeout={{ elk_es_wait_timeout_seconds }}s"
+  changed_when: false
+
+# Kibana needs one to three minutes on a laptop (WHAT_WILL_BREAK B35).
+- name: Wait for Kibana
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--context={{ minikube_profile }}"
+      - "--namespace={{ elk_ns }}"
+      - rollout
+      - status
+      - deployment/kibana
+      - "--timeout={{ elk_kibana_wait_timeout_seconds }}s"
+  changed_when: false
+
+- name: Look for exported dashboards
+  ansible.builtin.stat:
+    path: "{{ elk_dashboards_file }}"
+  register: elk_dashboards
+
+# Saved objects live on the Elasticsearch volume, so they are lost with the cluster.
+# Re-importing the export on every run is what makes them reproducible (B21).
+- name: Import the Kibana dashboards
+  ansible.builtin.uri:
+    url: "http://{{ kibana_host }}/api/saved_objects/_import?overwrite=true"
+    method: POST
+    headers:
+      kbn-xsrf: "true"
+    body_format: form-multipart
+    body:
+      file:
+        filename: "{{ elk_dashboards_file }}"
+        mime_type: application/ndjson
+    status_code: [200]
+    timeout: 60
+  register: elk_dashboard_import
+  changed_when: false
+  when: elk_dashboards.stat.exists and elk_dashboards.stat.size > 0
+
+- name: Report that there is nothing to import yet
+  ansible.builtin.debug:
+    msg: >-
+      No dashboards at {{ elk_dashboards_file }}. Build the panels in Kibana at
+      http://{{ kibana_host }}, then export them to that path and re-run this role.
+  when: not (elk_dashboards.stat.exists and elk_dashboards.stat.size > 0)

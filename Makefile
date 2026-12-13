@@ -16,7 +16,7 @@ VAULT_FLAGS ?= $(if $(wildcard $(VAULT_PASS_FILE)),--vault-password-file "$(VAUL
 # Only the Debian tasks use become, so macOS must not be asked for a sudo password.
 BECOME_FLAGS ?= $(if $(filter Darwin,$(shell uname -s)),,--ask-become-pass)
 
-.PHONY: help dev dev-ingest down test test-local lint eval eval-live bootstrap platform cluster-up deploy check-tag agent-install relay-install
+.PHONY: help dev dev-ingest down test test-local lint eval eval-live bootstrap platform cluster-up deploy rollback vault-reseed check-tag agent-install relay-install
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -67,6 +67,15 @@ cluster-up: ## Start the cluster and refresh the Jenkins kubeconfig
 
 deploy: check-tag ## Release one image tag: make deploy TAG=<sha>
 	$(PLAYBOOK) ansible/playbooks/deploy.yml -e image_tag=$(TAG) $(VAULT_FLAGS)
+
+# Dev-mode Vault starts empty after a restart, which leaves pods at Init:0/1 until
+# the key is back (WHAT_WILL_BREAK B12, B34). No TAG: the app roles are skipped.
+vault-reseed: ## Re-seed dev-mode Vault after a laptop or cluster restart
+	$(PLAYBOOK) ansible/playbooks/deploy.yml --tags vault $(VAULT_FLAGS)
+
+# Redeploys last_good_tag from ConfigMap niyam-release. No TAG: the playbook reads it.
+rollback: ## Return to the last release that passed verification
+	$(PLAYBOOK) ansible/playbooks/rollback.yml $(VAULT_FLAGS)
 
 agent-install: ## Install and start the Ubuntu Jenkins agent service
 	@test -s "$(HOME)/.niyam-jenkins-agent-secret" || { echo "Save the agent secret to ~/.niyam-jenkins-agent-secret first" >&2; exit 2; }

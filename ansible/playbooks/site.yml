@@ -10,12 +10,11 @@
     - { role: minikube, tags: [cluster] }
     - { role: ollama, tags: [ollama] }
 
-    # ── Extension point: Teammate 2 (P4) ──────────────────────────────
-    # Vault must run before elk because ELK pods get passwords from its injector.
-    # - { role: vault, tags: [vault] }
+    # Vault runs before qdrant and app, whose pods take the Qdrant API key from its
+    # injector. ELK needs nothing from it: its security is off (WHAT_WILL_BREAK B5).
+    - { role: vault, tags: [vault] }
 
-    # ── Extension point: Teammate 2 (P3) ──────────────────────────────
-    # - { role: elk, tags: [elk] }
+    - { role: elk, tags: [elk] }
 
     - { role: qdrant, tags: [qdrant] }
     - { role: app, tags: [app] }

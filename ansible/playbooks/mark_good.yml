@@ -1,0 +1,32 @@
+---
+# Records a release that passed verification, so rollback has a known good tag to
+# return to (DATA_MODEL section 6). Run only after Verify succeeds.
+- name: Mark a release as good
+  hosts: local
+  gather_facts: false
+  vars_files:
+    - ../group_vars/all/main.yml
+    - ../group_vars/all/vault.yml
+  tasks:
+    - name: Validate the release tag
+      ansible.builtin.assert:
+        that:
+          - image_tag is defined
+          - image_tag is match('^[0-9a-f]{7,40}$')
+        fail_msg: "image_tag must be a git SHA, got: {{ image_tag | default('nothing') }}"
+        quiet: true
+
+    # A merge patch so current_tag and deployed_at, written by the app role, survive.
+    - name: Record the last good tag
+      kubernetes.core.k8s:
+        context: "{{ minikube_profile }}"
+        state: present
+        merge_type: merge
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: niyam-release
+            namespace: "{{ niyam_ns }}"
+          data:
+            last_good_tag: "{{ image_tag }}"

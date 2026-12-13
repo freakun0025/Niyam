@@ -1,0 +1,21 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: logstash
+  namespace: {{ elk_ns }}
+  labels:
+    app: logstash
+    app.kubernetes.io/part-of: niyam
+# Only the eval event is posted here, by Jenkins on the same host.
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: {{ logstash_host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: logstash
+                port: { name: http }

@@ -1,0 +1,62 @@
+---
+elk_ns: logging
+
+# One pinned patch for all four Elastic images (ARCHITECTURE section 7).
+elk_image_registry: docker.elastic.co
+elk_es_heap: 1g
+elk_es_storage: 5Gi
+elk_logstash_heap: 512m
+
+# Security is off: this is a single-node cluster on a laptop, reachable only inside
+# the cluster and through the Kibana ingress (WHAT_WILL_BREAK B5). Say so in the report.
+elk_security_enabled: false
+
+elk_es_resources:
+  requests: { cpu: 250m, memory: 1536Mi }
+  limits: { memory: 2Gi }
+elk_logstash_resources:
+  requests: { cpu: 200m, memory: 768Mi }
+  limits: { memory: 1200Mi }
+elk_kibana_resources:
+  requests: { cpu: 200m, memory: 768Mi }
+  limits: { memory: 1200Mi }
+elk_filebeat_resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits: { memory: 256Mi }
+
+# Only the application namespace is shipped. Including the logging namespace would
+# feed Logstash its own output back through Filebeat.
+elk_shipped_namespaces:
+  - "{{ niyam_ns }}"
+
+elk_index_prefix: niyam-app
+elk_index_template_name: niyam-app
+
+elk_templates:
+  - namespace.yaml.j2
+  - es-service.yaml.j2
+  - es-statefulset.yaml.j2
+
+elk_pipeline_templates:
+  - logstash-configmap.yaml.j2
+  - logstash-service.yaml.j2
+  - logstash-deployment.yaml.j2
+  - logstash-ingress.yaml.j2
+  - kibana-service.yaml.j2
+  - kibana-deployment.yaml.j2
+  - kibana-ingress.yaml.j2
+  - filebeat-serviceaccount.yaml.j2
+  - filebeat-clusterrole.yaml.j2
+  - filebeat-clusterrolebinding.yaml.j2
+  - filebeat-configmap.yaml.j2
+  - filebeat-daemonset.yaml.j2
+
+elk_es_wait_timeout_seconds: 300
+elk_kibana_wait_timeout_seconds: 420
+
+# Kept outside the role so they can be edited and version-controlled on their own
+# (DATA_MODEL section 8). playbook_dir is ansible/playbooks.
+elk_infra_dir: "{{ playbook_dir }}/../../infra"
+elk_pipeline_file: "{{ elk_infra_dir }}/logstash/pipeline/niyam.conf"
+elk_index_template_file: "{{ elk_infra_dir }}/elasticsearch/index-template.json"
+elk_dashboards_file: "{{ elk_infra_dir }}/kibana/dashboards.ndjson"

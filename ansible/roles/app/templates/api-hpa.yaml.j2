@@ -1,0 +1,30 @@
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: niyam-api
+  namespace: {{ niyam_ns }}
+  labels:
+    app: niyam-api
+    app.kubernetes.io/part-of: niyam
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: niyam-api
+  minReplicas: {{ app_hpa_min_replicas }}
+  maxReplicas: {{ app_hpa_max_replicas }}
+  metrics:
+    # Embeddings run inside the API pod, so /search load is genuinely CPU bound
+    # and this target actually moves (ARCHITECTURE ADR).
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ app_hpa_cpu_target }}
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30
+    # Slow to scale down so a demo does not lose its replicas mid-sentence.
+    scaleDown:
+      stabilizationWindowSeconds: 120

@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: logstash
+  namespace: {{ elk_ns }}
+  labels:
+    app: logstash
+    app.kubernetes.io/part-of: niyam
+spec:
+  selector:
+    app: logstash
+  ports:
+    - name: beats
+      port: 5044
+      targetPort: beats
+    - name: http
+      port: 8080
+      targetPort: http

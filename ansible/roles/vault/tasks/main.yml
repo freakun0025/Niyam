@@ -1,0 +1,167 @@
+---
+- name: Ensure the Vault namespace exists
+  kubernetes.core.k8s:
+    context: "{{ minikube_profile }}"
+    state: present
+    apply: true
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ vault_ns }}"
+        labels:
+          app.kubernetes.io/part-of: niyam
+
+# kubernetes.core 5.3.0 drives Helm 3: it calls `helm list --all`, a flag Helm 4
+# removed, so its helm modules cannot run here at all. The CLI is used directly
+# instead, with changed_when set, as AGENTS section 5 allows when no module works.
+- name: Look for the Vault release
+  ansible.builtin.command:
+    argv:
+      - helm
+      - status
+      - "{{ vault_release_name }}"
+      - "--namespace={{ vault_ns }}"
+      - "--kube-context={{ minikube_profile }}"
+      - --output=json
+  register: vault_status
+  changed_when: false
+  failed_when: false
+
+# Jinja short-circuits the or, so stdout is only parsed when it holds a release.
+# A failed release must be repaired too, and `helm status` exits 0 for one.
+- name: Decide whether Vault needs installing
+  ansible.builtin.set_fact:
+    vault_needs_install: >-
+      {{ vault_status.rc != 0
+         or (vault_status.stdout | from_json).info.status | default('') != 'deployed' }}
+
+# The injector's webhook configuration is cluster-scoped and vault-k8s writes its
+# caBundle at runtime, so it can outlive `helm uninstall` carrying a second field
+# manager. Left behind, it makes the next install fail on an apply conflict.
+- name: Remove an orphaned injector webhook configuration
+  kubernetes.core.k8s:
+    context: "{{ minikube_profile }}"
+    state: absent
+    api_version: admissionregistration.k8s.io/v1
+    kind: MutatingWebhookConfiguration
+    name: "{{ vault_release_name }}-agent-injector-cfg"
+  when: vault_needs_install | bool
+
+# A third-party chart installed by Ansible is allowed; our own app stays on Jinja
+# templates in roles (AGENTS section 5).
+#
+# Installed once, never upgraded in place: vault-k8s rewrites that webhook's caBundle,
+# so a later upgrade conflicts with it. To change these values, run
+# `helm uninstall vault -n vault` and this role again.
+- name: Install Vault and the Agent Injector
+  when: vault_needs_install | bool
+  ansible.builtin.command:
+    argv:
+      - helm
+      - install
+      - "{{ vault_release_name }}"
+      - "{{ vault_chart_ref }}"
+      - "--repo={{ vault_chart_repo }}"
+      - "--version={{ vault_chart_version }}"
+      - "--namespace={{ vault_ns }}"
+      - "--kube-context={{ minikube_profile }}"
+      - --wait
+      - "--timeout={{ vault_wait_timeout_seconds }}s"
+      - "--set=server.dev.enabled={{ vault_dev_mode | lower }}"
+      - "--set=server.dev.devRootToken={{ vault_dev_root_token }}"
+      - "--set=server.standalone.enabled=false"
+      - "--set=server.ha.enabled=false"
+      - "--set=server.dataStorage.enabled=false"
+      - "--set=server.auditStorage.enabled=false"
+      - "--set=server.resources.requests.cpu={{ vault_server_resources.requests.cpu }}"
+      - "--set=server.resources.requests.memory={{ vault_server_resources.requests.memory }}"
+      - "--set=server.resources.limits.memory={{ vault_server_resources.limits.memory }}"
+      - "--set=injector.enabled=true"
+      - "--set=injector.resources.requests.cpu={{ vault_injector_resources.requests.cpu }}"
+      - "--set=injector.resources.requests.memory={{ vault_injector_resources.requests.memory }}"
+      - "--set=injector.resources.limits.memory={{ vault_injector_resources.limits.memory }}"
+      - "--set=ui.enabled=true"
+      - "--set=csi.enabled=false"
+  register: vault_install
+  changed_when: vault_install.rc == 0
+  no_log: true
+
+# The chart's StatefulSet uses OnDelete, which `rollout status` refuses to report on.
+- name: Wait for the Vault pod
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--context={{ minikube_profile }}"
+      - "--namespace={{ vault_ns }}"
+      - wait
+      - --for=condition=Ready
+      - pod
+      - "--selector=app.kubernetes.io/name=vault,component=server"
+      - "--timeout={{ vault_wait_timeout_seconds }}s"
+  changed_when: false
+
+# One idempotent script, because each step has its own "already exists" behaviour.
+# The root token is read from the pod's own environment, so it never leaves the pod.
+# no_log hides the seeded key, which is interpolated into the here-document.
+- name: Configure the Kubernetes auth method, policy, role and secret
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -euo pipefail
+      kubectl --context={{ minikube_profile }} --namespace={{ vault_ns }} \
+        exec -i statefulset/vault -- sh -s <<'NIYAM_VAULT'
+      set -eu
+      export VAULT_ADDR=http://127.0.0.1:8200
+      export VAULT_TOKEN="$VAULT_DEV_ROOT_TOKEN_ID"
+
+      if ! vault secrets list -format=json | grep -q '"{{ vault_kv_mount }}/"'; then
+        vault secrets enable -path={{ vault_kv_mount }} kv-v2 >/dev/null
+        echo CHANGED-kv
+      fi
+
+      if ! vault auth list -format=json | grep -q '"kubernetes/"'; then
+        vault auth enable kubernetes >/dev/null
+        echo CHANGED-auth
+      fi
+
+      # Inside the pod the API server is reachable through the service env vars.
+      vault write auth/kubernetes/config \
+        kubernetes_host="https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT_HTTPS" \
+        >/dev/null
+
+      cat <<'NIYAM_POLICY' | vault policy write {{ vault_api_policy }} - >/dev/null
+      {{ lookup('ansible.builtin.template', 'niyam-api-policy.hcl.j2') }}
+      NIYAM_POLICY
+
+      vault write auth/kubernetes/role/{{ vault_api_role }} \
+        bound_service_account_names={{ vault_api_service_account }} \
+        bound_service_account_namespaces={{ niyam_ns }} \
+        policies={{ vault_api_policy }} \
+        ttl={{ vault_api_role_ttl }} >/dev/null
+
+      vault write auth/kubernetes/role/{{ vault_qdrant_role }} \
+        bound_service_account_names={{ vault_qdrant_service_account }} \
+        bound_service_account_namespaces={{ niyam_ns }} \
+        policies={{ vault_api_policy }} \
+        ttl={{ vault_api_role_ttl }} >/dev/null
+
+      # kv put writes a new version every time, so only write when the value differs.
+      current="$(vault kv get -field=api_key {{ vault_kv_mount }}/{{ vault_qdrant_path }} 2>/dev/null || true)"
+      if [ "$current" != '{{ vault_seed_qdrant_api_key }}' ]; then
+        vault kv put {{ vault_kv_mount }}/{{ vault_qdrant_path }} \
+          api_key='{{ vault_seed_qdrant_api_key }}' >/dev/null
+        echo CHANGED-secret
+      fi
+      echo OK
+      NIYAM_VAULT
+  register: vault_configure
+  changed_when: "'CHANGED-' in vault_configure.stdout"
+  failed_when: "'OK' not in vault_configure.stdout"
+  no_log: true
+
+- name: Confirm Vault was configured
+  ansible.builtin.assert:
+    that: vault_configure is not failed
+    success_msg: "Vault auth, policy, role and the Qdrant key are in place."
+    quiet: true

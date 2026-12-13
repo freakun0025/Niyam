@@ -7,6 +7,7 @@ app_base_templates:
 app_workload_templates:
   - api-deployment.yaml.j2
   - api-service.yaml.j2
+  - api-hpa.yaml.j2
   - web-deployment.yaml.j2
   - web-service.yaml.j2
   - ingress.yaml.j2

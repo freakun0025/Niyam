@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: logstash
+  namespace: {{ elk_ns }}
+  labels:
+    app: logstash
+    app.kubernetes.io/part-of: niyam
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: logstash
+  template:
+    metadata:
+      labels:
+        app: logstash
+      annotations:
+        # Restart when the pipeline changes, so an edit actually takes effect.
+        checksum/pipeline: "{{ lookup('ansible.builtin.file', elk_pipeline_file) | hash('sha256') }}"
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: logstash
+          image: "{{ elk_image_registry }}/logstash/logstash:{{ elastic_version }}"
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: LS_JAVA_OPTS, value: "-Xms{{ elk_logstash_heap }} -Xmx{{ elk_logstash_heap }}" }
+          ports:
+            - { name: beats, containerPort: 5044 }
+            - { name: http, containerPort: 8080 }
+            - { name: api, containerPort: 9600 }
+          resources: {{ elk_logstash_resources | to_json }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          startupProbe:
+            httpGet: { path: /, port: api }
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: { path: /, port: api }
+            periodSeconds: 10
+            failureThreshold: 3
+          volumeMounts:
+            - name: pipeline
+              mountPath: /usr/share/logstash/pipeline/niyam.conf
+              subPath: niyam.conf
+            - name: pipeline
+              mountPath: /usr/share/logstash/config/logstash.yml
+              subPath: logstash.yml
+      volumes:
+        - name: pipeline
+          configMap:
+            name: logstash-pipeline
