@@ -1,0 +1,43 @@
+---
+# Returns the cluster to the last release that passed verification.
+#
+# It redeploys last_good_tag through the app role rather than running
+# `kubectl rollout undo`, which would step back one revision of a Deployment the
+# failed release may never have touched (WHAT_WILL_BREAK B30).
+- name: Roll back to the last good tag
+  hosts: local
+  gather_facts: false
+  vars_files:
+    - ../group_vars/all/main.yml
+    - ../group_vars/all/vault.yml
+  pre_tasks:
+    - name: Read the release record
+      kubernetes.core.k8s_info:
+        context: "{{ minikube_profile }}"
+        api_version: v1
+        kind: ConfigMap
+        name: niyam-release
+        namespace: "{{ niyam_ns }}"
+      register: rollback_release
+
+    - name: Require a known good tag
+      ansible.builtin.assert:
+        that:
+          - rollback_release.resources | length > 0
+          - (rollback_release.resources | first).data.last_good_tag | default('') is match('^[0-9a-f]{7,40}$')
+        fail_msg: >-
+          ConfigMap niyam-release holds no usable last_good_tag, so there is nothing
+          to roll back to. Deploy a known good SHA by hand.
+        quiet: true
+
+    - name: Target the last good tag
+      ansible.builtin.set_fact:
+        image_tag: "{{ (rollback_release.resources | first).data.last_good_tag }}"
+
+    - name: Announce the rollback
+      ansible.builtin.debug:
+        msg: "Rolling back to {{ image_tag }}"
+  roles:
+    # Dev-mode Vault may have restarted; without the key the pods never start.
+    - { role: vault, tags: [vault] }
+    - { role: app, tags: [app] }

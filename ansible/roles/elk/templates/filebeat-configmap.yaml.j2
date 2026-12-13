@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: filebeat
+  namespace: {{ elk_ns }}
+  labels:
+    app: filebeat
+    app.kubernetes.io/part-of: niyam
+data:
+  filebeat.yml: |
+    filebeat.autodiscover:
+      providers:
+        - type: kubernetes
+          node: ${NODE_NAME}
+          templates:
+            - condition:
+                or:
+{% for ns in elk_shipped_namespaces %}
+                  - equals:
+                      kubernetes.namespace: "{{ ns }}"
+{% endfor %}
+              config:
+                # type container parses the CRI format this node's containerd writes.
+                - type: container
+                  paths:
+                    - /var/log/containers/*-${data.kubernetes.container.id}.log
+    processors:
+      - add_kubernetes_metadata:
+          host: ${NODE_NAME}
+          matchers:
+            - logs_path:
+                logs_path: /var/log/containers/
+      - drop_fields:
+          fields: [ecs, agent, input, orchestrator]
+          ignore_missing: true
+    # Logstash does the JSON parsing, so Filebeat only ships raw lines.
+    output.logstash:
+      hosts: ["logstash.{{ elk_ns }}.svc:5044"]
+    logging.level: info

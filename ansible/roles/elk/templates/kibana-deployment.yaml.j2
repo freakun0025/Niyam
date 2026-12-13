@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kibana
+  namespace: {{ elk_ns }}
+  labels:
+    app: kibana
+    app.kubernetes.io/part-of: niyam
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kibana
+  template:
+    metadata:
+      labels:
+        app: kibana
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kibana
+          image: "{{ elk_image_registry }}/kibana/kibana:{{ elastic_version }}"
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: ELASTICSEARCH_HOSTS, value: "http://elasticsearch.{{ elk_ns }}.svc:9200" }
+            - { name: SERVER_PUBLICBASEURL, value: "http://{{ kibana_host }}" }
+            - { name: SERVER_HOST, value: "0.0.0.0" }
+            # Keeps the Node heap inside the container limit (B6).
+            - { name: NODE_OPTIONS, value: "--max-old-space-size=800" }
+            - { name: TELEMETRY_ENABLED, value: "false" }
+          ports:
+            - { name: http, containerPort: 5601 }
+          resources: {{ elk_kibana_resources | to_json }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          # Kibana takes one to three minutes to boot on a laptop (B35).
+          startupProbe:
+            httpGet: { path: /api/status, port: http }
+            periodSeconds: 10
+            failureThreshold: 42
+          readinessProbe:
+            httpGet: { path: /api/status, port: http }
+            periodSeconds: 15
+            failureThreshold: 4

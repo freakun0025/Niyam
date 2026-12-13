@@ -7,9 +7,8 @@
     - ../group_vars/all/main.yml
     - ../group_vars/all/vault.yml
   roles:
-    # ── Extension point: Teammate 2 (P4) ──────────────────────────────
     # Dev-mode Vault loses data on restart, so reseed it before each release.
-    # - { role: vault, tags: [vault] }
+    - { role: vault, tags: [vault] }
 
     # Both are idempotent, so a release also repairs the services the API depends on.
     - { role: ollama, tags: [ollama] }

@@ -1,0 +1,70 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: elasticsearch
+  namespace: {{ elk_ns }}
+  labels:
+    app: elasticsearch
+    app.kubernetes.io/part-of: niyam
+spec:
+  serviceName: elasticsearch
+  replicas: 1
+  selector:
+    matchLabels:
+      app: elasticsearch
+  template:
+    metadata:
+      labels:
+        app: elasticsearch
+    spec:
+      serviceAccountName: default
+      terminationGracePeriodSeconds: 60
+      # The image runs as uid 1000; fsGroup lets it write the volume (WHAT_WILL_BREAK B4).
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: elasticsearch
+          image: "{{ elk_image_registry }}/elasticsearch/elasticsearch:{{ elastic_version }}"
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: discovery.type, value: single-node }
+            - { name: ES_JAVA_OPTS, value: "-Xms{{ elk_es_heap }} -Xmx{{ elk_es_heap }}" }
+            # Removes the need to raise vm.max_map_count on the node (B4).
+            - { name: node.store.allow_mmap, value: "false" }
+            - { name: xpack.security.enabled, value: "{{ elk_security_enabled | lower }}" }
+            - { name: xpack.ml.enabled, value: "false" }
+            # Single-node laptop: a full disk must not silently flip indices read-only (B36).
+            - { name: cluster.routing.allocation.disk.threshold_enabled, value: "false" }
+            - { name: bootstrap.memory_lock, value: "false" }
+          ports:
+            - { name: http, containerPort: 9200 }
+            - { name: transport, containerPort: 9300 }
+          resources: {{ elk_es_resources | to_json }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          startupProbe:
+            httpGet: { path: "/_cluster/health?local=true", port: http }
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: { path: "/_cluster/health?local=true", port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          volumeMounts:
+            - name: data
+              mountPath: /usr/share/elasticsearch/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ elk_es_storage }}

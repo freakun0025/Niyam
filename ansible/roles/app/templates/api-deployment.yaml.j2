@@ -24,7 +24,15 @@ spec:
         version: "{{ image_tag }}"
       annotations:
         checksum/config: "{{ lookup('ansible.builtin.template', 'configmap.yaml.j2') | hash('sha256') }}"
-{# P4 (Teammate 2): add Vault Agent annotations here, with Go templates inside raw tags. #}
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/role: "{{ vault_api_role }}"
+        # Init container only: no sidecar, and the client reads the key at startup.
+        vault.hashicorp.com/agent-pre-populate-only: "true"
+        vault.hashicorp.com/agent-inject-secret-qdrant: "{{ vault_kv_mount }}/data/{{ vault_qdrant_path }}"
+        # World-readable so the container's own non-root uid can read it.
+        vault.hashicorp.com/agent-inject-perms-qdrant: "0444"
+        # Kept on one line so the Go template needs no block-scalar indentation.
+        vault.hashicorp.com/agent-inject-template-qdrant: '{% raw %}{{- with secret "secret/data/niyam/qdrant" -}}{{ .Data.data.api_key }}{{- end -}}{% endraw %}'
     spec:
       serviceAccountName: niyam-api
       terminationGracePeriodSeconds: 30

@@ -16,7 +16,16 @@ spec:
     metadata:
       labels:
         app: qdrant
-{# TODO P4 (Teammate 2): add Vault annotations and the API key wrapper. See docs/HANDOFF.md. #}
+      annotations:
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/role: "{{ vault_qdrant_role }}"
+        # Init container only: no sidecar, and the client reads the key at startup.
+        vault.hashicorp.com/agent-pre-populate-only: "true"
+        vault.hashicorp.com/agent-inject-secret-qdrant: "{{ vault_kv_mount }}/data/{{ vault_qdrant_path }}"
+        # World-readable so the container's own non-root uid can read it.
+        vault.hashicorp.com/agent-inject-perms-qdrant: "0444"
+        # Kept on one line so the Go template needs no block-scalar indentation.
+        vault.hashicorp.com/agent-inject-template-qdrant: '{% raw %}{{- with secret "secret/data/niyam/qdrant" -}}{{ .Data.data.api_key }}{{- end -}}{% endraw %}'
     spec:
       serviceAccountName: qdrant
       terminationGracePeriodSeconds: 30
@@ -31,6 +40,19 @@ spec:
         - name: qdrant
           image: "{{ qdrant_image }}"
           imagePullPolicy: IfNotPresent
+          # Qdrant only reads its key from the environment, so export the injected
+          # file before handing over to the image's own entrypoint.
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              if [ ! -s /vault/secrets/qdrant ]; then
+                echo "qdrant: /vault/secrets/qdrant is missing or empty" >&2
+                exit 1
+              fi
+              QDRANT__SERVICE__API_KEY="$(cat /vault/secrets/qdrant)"
+              export QDRANT__SERVICE__API_KEY
+              exec ./entrypoint.sh
           ports:
             - name: http
               containerPort: {{ qdrant_port }}

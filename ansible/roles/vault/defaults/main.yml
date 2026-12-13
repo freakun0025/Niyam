@@ -1,0 +1,36 @@
+---
+vault_ns: vault
+vault_release_name: vault
+
+# Pinned: chart 0.35.0 moved its app version onto a different Vault line. 0.32.0
+# ships Vault 1.21.x, which is what the dev-mode and KV v2 steps below assume.
+vault_chart_repo: https://helm.releases.hashicorp.com
+# Bare chart name: with chart_repo_url set, a repo-qualified ref is rejected.
+vault_chart_ref: vault
+vault_chart_version: 0.32.0
+
+# Dev mode keeps this laptop-friendly: no unseal, no storage. Production would be
+# Raft with auto-unseal (ARCHITECTURE ADR). Data is lost on restart, which is why
+# deploy.yml re-runs this role before every release (WHAT_WILL_BREAK B12).
+vault_dev_mode: true
+
+vault_kv_mount: secret
+vault_qdrant_path: niyam/qdrant
+vault_api_role: niyam-api
+vault_api_policy: niyam-api
+vault_api_service_account: niyam-api
+vault_api_role_ttl: 1h
+
+# Qdrant reads the same key under its own service account, so it gets its own
+# Kubernetes auth role bound to that account rather than sharing the API's.
+vault_qdrant_role: niyam-qdrant
+vault_qdrant_service_account: qdrant
+
+vault_server_resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits: { memory: 256Mi }
+vault_injector_resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits: { memory: 128Mi }
+
+vault_wait_timeout_seconds: 300

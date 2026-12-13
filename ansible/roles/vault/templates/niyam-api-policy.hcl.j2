@@ -1,0 +1,4 @@
+# Read-only access to the one secret the API and the ingest Job need.
+path "{{ vault_kv_mount }}/data/{{ vault_qdrant_path }}" {
+  capabilities = ["read"]
+}

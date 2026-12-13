@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: logstash-pipeline
+  namespace: {{ elk_ns }}
+  labels:
+    app: logstash
+    app.kubernetes.io/part-of: niyam
+data:
+  logstash.yml: |
+    # The readiness probe needs the monitoring API on a routable address.
+    api.http.host: 0.0.0.0
+    xpack.monitoring.enabled: false
+    log.level: info
+  niyam.conf: |
+{{ lookup('ansible.builtin.file', elk_pipeline_file) | indent(4, true) }}

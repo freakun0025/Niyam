@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: filebeat
+  namespace: {{ elk_ns }}
+  labels:
+    app: filebeat
+    app.kubernetes.io/part-of: niyam
+spec:
+  selector:
+    matchLabels:
+      app: filebeat
+  template:
+    metadata:
+      labels:
+        app: filebeat
+    spec:
+      serviceAccountName: filebeat
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: filebeat
+          image: "{{ elk_image_registry }}/beats/filebeat:{{ elastic_version }}"
+          imagePullPolicy: IfNotPresent
+          # strict.perms is off because a ConfigMap mount is not owned by root.
+          args: ["-c", "/etc/filebeat.yml", "-e", "--strict.perms=false"]
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          # Reading another container's logs on the node needs root.
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources: {{ elk_filebeat_resources | to_json }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/filebeat.yml
+              subPath: filebeat.yml
+              readOnly: true
+            - name: varlog
+              mountPath: /var/log
+              readOnly: true
+            - name: data
+              mountPath: /usr/share/filebeat/data
+      volumes:
+        - name: config
+          configMap:
+            name: filebeat
+            defaultMode: 0644
+        - name: varlog
+          hostPath:
+            path: /var/log
+        # Keeps the read position across restarts so logs are not re-shipped.
+        - name: data
+          hostPath:
+            path: /var/lib/filebeat-data
+            type: DirectoryOrCreate
