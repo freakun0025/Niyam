@@ -1,0 +1,160 @@
+{
+  "index_patterns": [
+    "niyam-app-*"
+  ],
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0,
+      "refresh_interval": "5s"
+    },
+    "mappings": {
+      "dynamic": true,
+      "properties": {
+        "@timestamp": {
+          "type": "date"
+        },
+        "app": {
+          "properties": {
+            "ts": {
+              "type": "date"
+            },
+            "level": {
+              "type": "keyword"
+            },
+            "service": {
+              "type": "keyword"
+            },
+            "app_version": {
+              "type": "keyword"
+            },
+            "pod": {
+              "type": "keyword"
+            },
+            "event": {
+              "type": "keyword"
+            },
+            "request_id": {
+              "type": "keyword"
+            },
+            "method": {
+              "type": "keyword"
+            },
+            "path": {
+              "type": "keyword"
+            },
+            "status": {
+              "type": "integer"
+            },
+            "refused": {
+              "type": "boolean"
+            },
+            "refusal_reason": {
+              "type": "keyword"
+            },
+            "question": {
+              "type": "text",
+              "fields": {
+                "kw": {
+                  "type": "keyword",
+                  "ignore_above": 200
+                }
+              }
+            },
+            "question_hash": {
+              "type": "keyword"
+            },
+            "top_score": {
+              "type": "float"
+            },
+            "hits": {
+              "type": "integer"
+            },
+            "top_k": {
+              "type": "integer"
+            },
+            "model": {
+              "type": "keyword"
+            },
+            "prompt_version": {
+              "type": "keyword"
+            },
+            "completion_tokens": {
+              "type": "integer"
+            },
+            "error_type": {
+              "type": "keyword"
+            },
+            "rating": {
+              "type": "keyword"
+            },
+            "doc_id": {
+              "type": "keyword"
+            },
+            "chunks": {
+              "type": "integer"
+            },
+            "reason": {
+              "type": "keyword"
+            },
+            "latency_ms": {
+              "properties": {
+                "embed": {
+                  "type": "integer"
+                },
+                "retrieve": {
+                  "type": "integer"
+                },
+                "generate": {
+                  "type": "integer"
+                },
+                "total": {
+                  "type": "integer"
+                }
+              }
+            },
+            "stage": {
+              "type": "keyword"
+            },
+            "passed": {
+              "type": "boolean"
+            },
+            "cases": {
+              "type": "integer"
+            },
+            "thresholds_version": {
+              "type": "keyword"
+            },
+            "metrics": {
+              "properties": {
+                "hit_at_k": {
+                  "type": "float"
+                },
+                "keyword_recall": {
+                  "type": "float"
+                },
+                "citation_rate": {
+                  "type": "float"
+                },
+                "refusal_accuracy": {
+                  "type": "float"
+                },
+                "p95_search_ms": {
+                  "type": "float"
+                },
+                "p95_ask_ms": {
+                  "type": "float"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "priority": 200,
+  "_meta": {
+    "managed-by": "niyam elk role",
+    "docs": "context/DATA_MODEL_AND_SCAFFOLDING.md section 4"
+  }
+}
