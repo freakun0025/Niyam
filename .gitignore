@@ -37,8 +37,12 @@ desktop.ini
 .vault_pass*
 *.vault-pass
 
-# Claude Code personal settings (.claude/settings.json is shared and committed)
-.claude/settings.local.json
+# Planning notes and assistant settings, kept locally only
+.claude/
+context/
+AGENTS.md
+CLAUDE.md
+docs/HANDOFF.md
 
 # Eval output (archived by Jenkins)
 eval/results/
